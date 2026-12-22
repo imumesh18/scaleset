@@ -281,7 +281,10 @@ small internal object-safe wrapper, so users never need `async_trait` or
   drop, never serialized, and read only through `expose_secret()`.
 * **Counts** in statistics are `u32`; a negative or oversized value from the
   service is clamped, and `null` read as 0, rather than failing the whole
-  message. Message fields that are `null` read as empty, as in Go.
+  message. Message fields that are `null` read as empty, as in Go. So do
+  the scale set's IDs, numbers, names, labels and runner setting, and the
+  session's owner name: the service has answered a session refresh with a
+  scale set full of `null`, and failing there stops the listener.
 * **No `bool` parameters**: `ClientBuilder::allow_http()` takes none (HTTP
   is opt-in), and `RunnerScaleSetSpec` has `disable_update()` and
   `enable_update()`, since an explicit `false` turns updates back on.

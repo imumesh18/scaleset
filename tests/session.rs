@@ -3,7 +3,9 @@
 mod fixtures;
 
 use fixtures::server::Fake;
-use scaleset::{ExposeSecret, JobRequestId, MessageId, MessageSession, RunnerId, ScaleSetId};
+use scaleset::{
+    ExposeSecret, JobRequestId, MessageId, MessageSession, RunnerGroupId, RunnerId, ScaleSetId,
+};
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, ResponseTemplate};
@@ -143,6 +145,56 @@ async fn refreshes_expired_queue_token_once() {
         session.info().message_queue_access_token.expose_secret(),
         "new"
     );
+}
+
+#[tokio::test]
+async fn refresh_reads_null_fields_as_empty() {
+    let fake = Fake::start().await;
+    let session = session(&fake).await;
+
+    Mock::given(method("GET"))
+        .and(path("/queue/msgs"))
+        .and(header("authorization", "Bearer old"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/queue/msgs"))
+        .and(header("authorization", "Bearer new"))
+        .respond_with(ResponseTemplate::new(202))
+        .mount(&fake.server)
+        .await;
+    // The service has answered a refresh with `null` in number fields.
+    let mut refreshed = session_json(&fake.server.uri(), "new");
+    refreshed["ownerName"] = json!(null);
+    refreshed["runnerScaleSet"] = json!({
+        "id": null,
+        "name": null,
+        "runnerGroupId": null,
+        "runnerGroupName": null,
+        "labels": null,
+        "RunnerSetting": null,
+        "createdOn": null,
+        "runnerJitConfigUrl": null,
+        "statistics": {"totalAssignedJobs": null}
+    });
+    Mock::given(method("PATCH"))
+        .and(path(format!(
+            "/tenant/_apis/runtime/runnerscalesets/5/sessions/{SESSION_ID}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(refreshed))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+
+    assert!(session.get_message(None, 1).await.unwrap().is_none());
+    let info = session.info();
+    assert_eq!(info.message_queue_access_token.expose_secret(), "new");
+    let set = info.runner_scale_set.as_ref().unwrap();
+    assert_eq!(set.id, ScaleSetId(0));
+    assert_eq!(set.runner_group_id, RunnerGroupId(0));
+    assert!(set.name.is_empty() && set.runner_group_name.is_empty() && set.labels.is_empty());
+    assert!(info.owner_name.is_empty());
 }
 
 #[tokio::test]
